@@ -94,7 +94,17 @@ async function captureWebpage(
     await page.goto(url, { waitUntil: "networkidle", timeout: 30000 });
     console.error(`Page loaded: ${url}`);
 
-    await page.addScriptTag({ url: CAPTURE_SCRIPT_URL });
+    // Inject Figma capture script using evaluate
+    await page.evaluate(async (scriptUrl) => {
+      return new Promise<void>((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = scriptUrl;
+        script.async = true;
+        script.onload = () => resolve();
+        script.onerror = () => reject(new Error('Failed to load capture script'));
+        document.head.appendChild(script);
+      });
+    }, CAPTURE_SCRIPT_URL);
     console.error(`Injected capture script: ${CAPTURE_SCRIPT_URL}`);
 
     await page.waitForFunction(
@@ -103,6 +113,7 @@ async function captureWebpage(
     );
     console.error(`Figma capture API ready`);
 
+    // Inject triggerCapture script
     await page.evaluate(TRIGGER_CAPTURE_SCRIPT);
     console.error(`Injected triggerCapture script`);
 
@@ -114,6 +125,20 @@ async function captureWebpage(
     console.error(`Navigating to capture URL: ${captureUrl.toString()}`);
 
     await page.goto(captureUrl.toString(), { waitUntil: "networkidle", timeout: 30000 });
+
+    // Re-inject scripts after navigation (page reloads and loses injected scripts)
+    await page.evaluate(async (scriptUrl) => {
+      return new Promise<void>((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = scriptUrl;
+        script.async = true;
+        script.onload = () => resolve();
+        script.onerror = () => reject(new Error('Failed to load capture script'));
+        document.head.appendChild(script);
+      });
+    }, CAPTURE_SCRIPT_URL);
+
+    await page.evaluate(TRIGGER_CAPTURE_SCRIPT);
 
     // Short delay to let capture initiate
     await page.waitForTimeout(2000);
