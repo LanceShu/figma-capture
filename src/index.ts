@@ -86,26 +86,23 @@ async function captureWebpage(
 
     browser = await chromium.launch({
       headless: false,
-      // Keep browser open, don't close when script finishes
+      args: ['--disable-web-security', '--disable-features=IsolateOrigins,site-per-process']
     });
     const context = await browser.newContext();
     const page: Page = await context.newPage();
 
+    // Fetch the capture script content
+    console.error(`Fetching capture script from: ${CAPTURE_SCRIPT_URL}`);
+    const scriptResponse = await page.request.get(CAPTURE_SCRIPT_URL);
+    const captureScriptContent = await scriptResponse.text();
+    console.error(`Fetched capture script, size: ${captureScriptContent.length} bytes`);
+
     await page.goto(url, { waitUntil: "networkidle", timeout: 30000 });
     console.error(`Page loaded: ${url}`);
 
-    // Inject Figma capture script using evaluate
-    await page.evaluate(async (scriptUrl) => {
-      return new Promise<void>((resolve, reject) => {
-        const script = document.createElement('script');
-        script.src = scriptUrl;
-        script.async = true;
-        script.onload = () => resolve();
-        script.onerror = () => reject(new Error('Failed to load capture script'));
-        document.head.appendChild(script);
-      });
-    }, CAPTURE_SCRIPT_URL);
-    console.error(`Injected capture script: ${CAPTURE_SCRIPT_URL}`);
+    // Inject capture script inline
+    await page.addScriptTag({ content: captureScriptContent });
+    console.error(`Injected capture script inline`);
 
     await page.waitForFunction(
       () => typeof (globalThis as any).figma !== "undefined" && typeof (globalThis as any).figma.captureForDesign === "function",
@@ -114,7 +111,7 @@ async function captureWebpage(
     console.error(`Figma capture API ready`);
 
     // Inject triggerCapture script
-    await page.evaluate(TRIGGER_CAPTURE_SCRIPT);
+    await page.addScriptTag({ content: TRIGGER_CAPTURE_SCRIPT });
     console.error(`Injected triggerCapture script`);
 
     const captureUrl = new URL(url);
@@ -127,18 +124,8 @@ async function captureWebpage(
     await page.goto(captureUrl.toString(), { waitUntil: "networkidle", timeout: 30000 });
 
     // Re-inject scripts after navigation (page reloads and loses injected scripts)
-    await page.evaluate(async (scriptUrl) => {
-      return new Promise<void>((resolve, reject) => {
-        const script = document.createElement('script');
-        script.src = scriptUrl;
-        script.async = true;
-        script.onload = () => resolve();
-        script.onerror = () => reject(new Error('Failed to load capture script'));
-        document.head.appendChild(script);
-      });
-    }, CAPTURE_SCRIPT_URL);
-
-    await page.evaluate(TRIGGER_CAPTURE_SCRIPT);
+    await page.addScriptTag({ content: captureScriptContent });
+    await page.addScriptTag({ content: TRIGGER_CAPTURE_SCRIPT });
 
     // Short delay to let capture initiate
     await page.waitForTimeout(2000);
