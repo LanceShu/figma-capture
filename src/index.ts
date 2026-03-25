@@ -84,6 +84,13 @@ async function captureWebpage(
     console.error(`Starting capture for URL: ${url}`);
     console.error(`Selector: ${selector}, Delay: ${delay}ms`);
 
+    // Build capture URL first
+    const captureUrl = new URL(url);
+    captureUrl.searchParams.set("capture", "1");
+    captureUrl.searchParams.set("figmadelay", delay.toString());
+    captureUrl.searchParams.set("selector", selector);
+    console.error(`Capture URL: ${captureUrl.toString()}`);
+
     browser = await chromium.launch({
       headless: false,
       args: ['--disable-web-security', '--disable-features=IsolateOrigins,site-per-process']
@@ -97,35 +104,25 @@ async function captureWebpage(
     const captureScriptContent = await scriptResponse.text();
     console.error(`Fetched capture script, size: ${captureScriptContent.length} bytes`);
 
-    await page.goto(url, { waitUntil: "networkidle", timeout: 30000 });
-    console.error(`Page loaded: ${url}`);
+    // Add initialization script that runs before page scripts
+    await page.addInitScript({
+      content: `
+        ${captureScriptContent}
+        ${TRIGGER_CAPTURE_SCRIPT}
+      `
+    });
+    console.error(`Added init script`);
 
-    // Inject capture script inline
-    await page.addScriptTag({ content: captureScriptContent });
-    console.error(`Injected capture script inline`);
+    // Navigate directly to capture URL (only one navigation)
+    await page.goto(captureUrl.toString(), { waitUntil: "networkidle", timeout: 30000 });
+    console.error(`Page loaded: ${captureUrl.toString()}`);
 
+    // Wait for figma object to be available
     await page.waitForFunction(
       () => typeof (globalThis as any).figma !== "undefined" && typeof (globalThis as any).figma.captureForDesign === "function",
       { timeout: 10000 }
     );
     console.error(`Figma capture API ready`);
-
-    // Inject triggerCapture script
-    await page.addScriptTag({ content: TRIGGER_CAPTURE_SCRIPT });
-    console.error(`Injected triggerCapture script`);
-
-    const captureUrl = new URL(url);
-    captureUrl.searchParams.set("capture", "1");
-    captureUrl.searchParams.set("figmadelay", delay.toString());
-    captureUrl.searchParams.set("selector", selector);
-
-    console.error(`Navigating to capture URL: ${captureUrl.toString()}`);
-
-    await page.goto(captureUrl.toString(), { waitUntil: "networkidle", timeout: 30000 });
-
-    // Re-inject scripts after navigation (page reloads and loses injected scripts)
-    await page.addScriptTag({ content: captureScriptContent });
-    await page.addScriptTag({ content: TRIGGER_CAPTURE_SCRIPT });
 
     // Short delay to let capture initiate
     await page.waitForTimeout(2000);
